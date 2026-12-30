@@ -41,7 +41,7 @@ const nowTime = () => new Date().toTimeString().slice(0, 5);
 
 function defaultSettings() {
   return {
-    proteinGoal: 40, fiberGoal: 35, calorieGoal: 1600, grainGoal: 2, theme: 'auto', lookupKey: '',
+    proteinGoal: 40, fiberGoal: 35, calorieGoal: 1600, grainGoal: 2, waterGoal: 2.5, theme: 'auto', lookupKey: '',
     track: { water: false, times: false, notes: false, weight: false, dose: false, effects: false }, t: 0
   };
 }
@@ -506,6 +506,23 @@ function estTag(items) {
 }
 function grainTag(t) { return t.grains > 0 ? '<span class="tag grain">whole grain</span>' : ''; }
 
+// The water button on Today: one tap adds half a liter, and it fills toward the day's goal.
+const WATER_TAP_ML = 500;
+function waterButtonHtml(ml, goalL) {
+  const goalMl = goalL * 1000;
+  const met = goalMl > 0 && ml >= goalMl;
+  return `
+    <button type="button" class="water${met ? ' met' : ''}" data-act="waterTap"
+      aria-label="Water: ${N.fmtLiters(ml)} of ${N.fmtLiters(goalMl)} liters${met ? ', goal met' : ''}. Tap to add half a liter.">
+      <span class="water-fill" style="width:${(N.progress(ml, goalMl) * 100).toFixed(1)}%"></span>
+      <span class="water-line">
+        <span class="water-name">Water</span>
+        <span class="water-num"><b>${N.fmtLiters(ml)}</b> of ${N.fmtLiters(goalMl)} L</span>
+      </span>
+      <span class="water-hint">Tap to add 0.5 L</span>
+    </button>`;
+}
+
 function renderToday() {
   const s = state.settings;
   const t = N.dayTotals(state.entries, ui.date, state.foods);
@@ -558,6 +575,7 @@ function renderToday() {
       <div class="fiber-line"><span class="fiber-name">Calories</span><span class="fiber-num"><b>${cal(t.kcal)}</b> of ${cal(s.calorieGoal)}</span></div>
       <div class="bar"><span style="width:${(N.progress(t.kcal, s.calorieGoal) * 100).toFixed(1)}%"></span></div>
     </section>
+    ${s.track.water ? waterButtonHtml(N.waterMl(dayRec(ui.date)), s.waterGoal) : ''}
 
     <section class="add">
       <div class="seg" role="group" aria-label="Log to">
@@ -605,7 +623,7 @@ function renderHealth() {
     ${headHtml()}
     ${tr.water ? `<section class="card">
       <h2>Water</h2>
-      <p class="water-total"><b>${N.fmtLiters(N.waterMl(d))}</b> L</p>
+      <p class="water-total"><b>${N.fmtLiters(N.waterMl(d))}</b> of ${N.fmtLiters(state.settings.waterGoal * 1000)} L</p>
       <div class="chips center">
         <button type="button" class="chip goto" data-act="water" data-ml="500">+ 500 mL</button>
         <button type="button" class="chip goto" data-act="water" data-ml="1000">+ 1 L</button>
@@ -662,6 +680,7 @@ function renderSettings() {
       <label class="field inline"><span class="grow">Fiber per day</span><input type="number" inputmode="decimal" min="1" max="200" data-set="fiberGoal" value="${g(s.fiberGoal)}"><span class="unit">g</span></label>
       <label class="field inline"><span class="grow">Calories per day</span><input type="number" inputmode="numeric" min="1" max="10000" data-set="calorieGoal" value="${g(s.calorieGoal)}"><span class="unit">cal</span></label>
       <label class="field inline"><span class="grow">Whole grains per day</span><input type="number" inputmode="decimal" min="0.5" max="20" step="0.5" data-set="grainGoal" value="${g(s.grainGoal)}"><span class="unit"></span></label>
+      ${s.track.water ? `<label class="field inline"><span class="grow">Water per day</span><input type="number" inputmode="decimal" min="0.5" max="10" step="0.5" data-set="waterGoal" value="${g(s.waterGoal)}"><span class="unit">L</span></label>` : ''}
       <p class="hint goal-hint">Whole grains are counted in servings. One serving is about a slice of whole wheat bread, or half a cup of cooked oatmeal or brown rice.</p>
     </section>
     <section class="card">
@@ -956,6 +975,14 @@ const actions = {
     remove(kind === 'entry' ? 'entries' : 'gotos', ui.sheet.id, kind === 'entry' ? 'Entry' : 'Go-to');
   },
   water(b) { setDay({ waterMl: Math.max(0, N.waterMl(dayRec(ui.date)) + Number(b.dataset.ml)) }); },
+  waterTap() {
+    const date = ui.date;
+    const before = N.waterMl(dayRec(date));
+    setDay({ waterMl: before + WATER_TAP_ML });
+    toast(`Water: ${N.fmtLiters(before + WATER_TAP_ML)} L`, {
+      label: 'Undo', fn: () => { put('days', date, { ...dayRec(date), waterMl: before }); render(); }
+    });
+  },
   dose() { setDay({ dose: !dayRec(ui.date).dose }); },
   effect(b) {
     const cur = String(dayRec(ui.date).effects || '').split(',').map((x) => x.trim()).filter(Boolean);

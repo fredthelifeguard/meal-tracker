@@ -115,6 +115,28 @@ b { font-weight: 600; }
 .bar span { display: block; height: 100%; border-radius: 999px; background: var(--orange); transition: width .5s ease, background .3s; min-width: 0; }
 .fiber.met .bar span { background: var(--blue); }
 
+/* The water button: tap to add half a liter. It fills left to right toward the day's goal. */
+.water {
+  position: relative; display: block; width: 100%; margin-top: 18px; padding: 12px 18px 11px;
+  border: 0; border-radius: 22px; background: var(--track); color: var(--ink);
+  font: inherit; text-align: left; overflow: hidden; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.water:active { transform: scale(.985); }
+.water-fill {
+  position: absolute; inset: 0 auto 0 0; background: var(--blue); opacity: .3;
+  transition: width .5s ease, opacity .3s;
+}
+.water-line, .water-hint { position: relative; }
+.water-line { display: flex; align-items: baseline; justify-content: space-between; }
+.water-name { font: 700 22px/1.2 var(--display); }
+.water-num { font-size: 17px; }
+.water-num b { font: 700 26px/1 var(--display); letter-spacing: -.02em; }
+.water-hint { display: block; margin-top: 2px; font-size: 14px; color: var(--muted); }
+.water.met { color: var(--on-blue); }
+.water.met .water-fill { opacity: 1; }
+.water.met .water-hint { color: inherit; opacity: .85; }
+
 /* -------------------------------------------------------------- controls */
 .seg { display: flex; background: var(--track); border-radius: 14px; padding: 4px; gap: 2px; }
 .seg button {
@@ -312,6 +334,6 @@ input::placeholder { color: var(--muted); opacity: .8; }
 
 /* ----------------------------------------------------------------- water */
 .water-total { text-align: center; color: var(--muted); font-size: 20px; margin-bottom: 12px; }
-.water-total b { font: 700 48px/1 var(--display); color: var(--ink); letter-spacing: -.02em; margin-right: 4px; }
+.water-total b { font: 700 48px/1 var(--display); color: var(--ink); letter-spacing: -.02em; margin-right: 6px; }
 .chips.center, .btn-row.center { justify-content: center; }
 .link:disabled { opacity: .4; cursor: default; }
