@@ -604,7 +604,8 @@ function estTag(items) {
 }
 function grainTag(t) { return t.grains > 0 ? '<span class="tag grain">whole grain</span>' : ''; }
 
-// The water button on Today: one tap adds half a liter, and it fills toward the day's goal.
+// The water button on Today stands beside the whole-grain badge: one tap adds half a liter, and it
+// fills from the bottom toward the day's goal.
 const WATER_TAP_ML = 500;
 function waterButtonHtml(ml, goalL) {
   const goalMl = goalL * 1000;
@@ -612,12 +613,13 @@ function waterButtonHtml(ml, goalL) {
   return `
     <button type="button" class="water${met ? ' met' : ''}" data-act="waterTap"
       aria-label="Water: ${N.fmtLiters(ml)} of ${N.fmtLiters(goalMl)} liters${met ? ', goal met' : ''}. Tap to add half a liter.">
-      <span class="water-fill" style="width:${(N.progress(ml, goalMl) * 100).toFixed(1)}%"></span>
-      <span class="water-line">
-        <span class="water-name">Water</span>
-        <span class="water-num"><b>${N.fmtLiters(ml)}</b> of ${N.fmtLiters(goalMl)} L</span>
+      <span class="water-dish">
+        <span class="water-fill" style="height:${(N.progress(ml, goalMl) * 100).toFixed(1)}%"></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c3.6 4.6 6.5 8.2 6.5 12a6.5 6.5 0 0 1-13 0c0-3.8 2.9-7.4 6.5-12z"/></svg>
+        <span class="water-num">${N.fmtLiters(ml)}</span>
+        <span class="water-of">of ${N.fmtLiters(goalMl)}</span>
       </span>
-      <span class="water-hint">Tap to add 0.5 L</span>
+      <span class="water-name">Water</span>
     </button>`;
 }
 
@@ -659,11 +661,12 @@ function renderToday() {
 
   $('#view').innerHTML = `
     ${headHtml()}
-    <div class="meals">
+    <div class="meals${s.track.water ? ' with-water' : ''}">
       <section class="plates" aria-label="Protein per meal">
         ${N.MEALS.map((m) => plateHtml(m, t.protein[m], s.proteinGoal)).join('')}
       </section>
       ${grainBadgeHtml(t.grains, s.grainGoal)}
+      ${s.track.water ? waterButtonHtml(N.waterMl(dayRec(ui.date)), s.waterGoal) : ''}
     </div>
     <section class="fiber${fiberMet ? ' met' : ''}" aria-label="Fiber for the day">
       <div class="fiber-line"><span class="fiber-name">Fiber</span><span class="fiber-num"><b>${g(t.fiber)}</b> of ${g(s.fiberGoal)}g</span></div>
@@ -673,7 +676,6 @@ function renderToday() {
       <div class="fiber-line"><span class="fiber-name">Calories</span><span class="fiber-num"><b>${cal(t.kcal)}</b> of ${cal(s.calorieGoal)}</span></div>
       <div class="bar"><span style="width:${(N.progress(t.kcal, s.calorieGoal) * 100).toFixed(1)}%"></span></div>
     </section>
-    ${s.track.water ? waterButtonHtml(N.waterMl(dayRec(ui.date)), s.waterGoal) : ''}
 
     <section class="add">
       <div class="seg" role="group" aria-label="Log to">

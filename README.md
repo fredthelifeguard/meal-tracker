@@ -126,7 +126,7 @@ Open the published address in Safari, tap **Share > Add to Home Screen**, then o
   any meal you have logged. Editing a go-to never changes what you already logged.
 - **Also track**: water, meal times, portion notes, weight, medication dose day and side effects are off by
   default. Turn them on in Settings and they appear on a separate Health tab.
-- **Water**: with water turned on, a water button sits under the calorie bar on Today. Each tap adds 0.5 L and
+- **Water**: with water turned on, a tall water button stands to the right of the whole-grain badge on Today. Each tap adds 0.5 L and
   the button fills toward the day's goal (2.5 L, changeable in Settings). Undo appears for a few seconds after
   a tap; the Health tab has the larger step and a way to take water off.
 - **Export**: Settings > Export for appointments gives a printable summary or CSV files for a date range.

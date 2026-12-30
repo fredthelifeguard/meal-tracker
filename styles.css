@@ -115,27 +115,37 @@ b { font-weight: 600; }
 .bar span { display: block; height: 100%; border-radius: 999px; background: var(--orange); transition: width .5s ease, background .3s; min-width: 0; }
 .fiber.met .bar span { background: var(--blue); }
 
-/* The water button: tap to add half a liter. It fills left to right toward the day's goal. */
+/* The water button stands to the right of the whole-grain badge: tap to add half a liter. It fills
+   from the bottom toward the day's goal. */
+.meals.with-water { grid-template-columns: minmax(0, 1fr) 52px 52px; gap: 8px; }
+.meals.with-water .plates { gap: 8px; }
+.meals.with-water .plate-num { font-size: clamp(22px, 7.4vw, 36px); }
+.meals.with-water .plate-of { font-size: clamp(11px, 3.1vw, 14px); }
+.meals.with-water .plate-name { padding-left: 6px; padding-right: 6px; }
 .water {
-  position: relative; display: block; width: 100%; margin-top: 18px; padding: 12px 18px 11px;
-  border: 0; border-radius: 22px; background: var(--track); color: var(--ink);
-  font: inherit; text-align: left; overflow: hidden; cursor: pointer;
+  border: 0; background: transparent; padding: 0; min-width: 0; color: var(--ink); font: inherit;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer;
   -webkit-tap-highlight-color: transparent; touch-action: manipulation;
 }
-.water:active { transform: scale(.985); }
-.water-fill {
-  position: absolute; inset: 0 auto 0 0; background: var(--blue); opacity: .3;
-  transition: width .5s ease, opacity .3s;
+.water-dish {
+  position: relative; flex: 1; width: 100%; border-radius: 999px; background: var(--track); overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  transition: transform .1s;
 }
-.water-line, .water-hint { position: relative; }
-.water-line { display: flex; align-items: baseline; justify-content: space-between; }
-.water-name { font: 700 22px/1.2 var(--display); }
-.water-num { font-size: 17px; }
-.water-num b { font: 700 26px/1 var(--display); letter-spacing: -.02em; }
-.water-hint { display: block; margin-top: 2px; font-size: 14px; color: var(--muted); }
-.water.met { color: var(--on-blue); }
-.water.met .water-fill { opacity: 1; }
-.water.met .water-hint { color: inherit; opacity: .85; }
+.water:active .water-dish { transform: scale(.96); }
+.water-fill {
+  position: absolute; inset: auto 0 0 0; background: var(--blue); opacity: .3;
+  transition: height .5s ease, opacity .3s;
+}
+.water-dish svg { position: relative; width: 24px; height: 24px; fill: var(--blue); margin-bottom: 2px; }
+.water-num { position: relative; font: 700 22px/1 var(--display); letter-spacing: -.02em; }
+.water-of { position: relative; font-size: 12px; line-height: 1.2; color: var(--muted); white-space: nowrap; }
+.water-name { font-weight: 500; font-size: 14px; line-height: 23px; padding: 2px 0 3px; }
+.water.met .water-dish { color: var(--on-blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 24%, transparent), var(--shadow); overflow: visible; }
+.water.met .water-fill { opacity: 1; border-radius: 999px; }
+.water.met .water-dish svg { fill: currentColor; }
+.water.met .water-of { color: inherit; opacity: .85; }
+.water.met .water-name { color: var(--blue); font-weight: 600; }
 
 /* -------------------------------------------------------------- controls */
 .seg { display: flex; background: var(--track); border-radius: 14px; padding: 4px; gap: 2px; }
