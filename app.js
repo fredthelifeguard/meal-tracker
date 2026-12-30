@@ -10,7 +10,8 @@ const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const LS = {
   state: 'meals.state', key: 'meals.lookupKey', token: 'meals.token', tokenExp: 'meals.tokenExp',
   connected: 'meals.connected', folderId: 'meals.folderId', fileId: 'meals.fileId',
-  oauthState: 'meals.oauthState', silentTry: 'meals.silentTry', lastSync: 'meals.lastSync'
+  oauthState: 'meals.oauthState', silentTry: 'meals.silentTry', lastSync: 'meals.lastSync',
+  keep: 'meals.keep', pkce: 'meals.pkce', keepOk: 'meals.keepOk'
 };
 const TRACKING = [
   { k: 'water', label: 'Water', hint: 'Liters per day' },
@@ -301,17 +302,109 @@ function clientId() { return String(CFG.googleClientId || '').trim(); }
 function redirectUri() { return location.origin + location.pathname.replace(/index\.html$/, ''); }
 function token() { return Number(ls.get(LS.tokenExp)) > Date.now() ? ls.get(LS.token) : null; }
 function clearToken() { ls.del(LS.token); ls.del(LS.tokenExp); }
+function storeToken(tk, expiresIn) {
+  const secs = Number(expiresIn) || 3600;
+  ls.set(LS.token, tk);
+  ls.set(LS.tokenExp, String(Date.now() + (secs - 90) * 1000));
+}
 
-function startAuth(silent) {
+// Staying connected. Google only gives a browser one hour at a time. When the lookup service
+// has the Google client secret, it can hold a lasting sign-in for this device instead: the
+// device keeps a sealed copy ("keep") that only the service can open, and trades it for a
+// fresh hour whenever the last one runs out. Without the service, the hourly sign-in is used.
+const RANDOM_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+function randomString(n) {
+  const a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  return Array.from(a, (b) => RANDOM_CHARS[b % RANDOM_CHARS.length]).join('');
+}
+async function sha256Url(text) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  return btoa(String.fromCharCode(...d)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function keepCall(path, body) {
+  const base = String(CFG.lookupUrl || '').replace(/\/+$/, '');
+  const res = await fetch(base + path, {
+    method: 'POST', headers: { 'X-App-Key': lookupKey(), 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error(data.error || 'error ' + res.status); e.code = data.error || ''; throw e; }
+  return data;
+}
+// Can the lookup service keep this device connected? Asked before each sign-in and once at launch.
+async function keepAvailable() {
+  let ok = false;
+  try { ok = !!(CFG.lookupUrl && lookupKey() && crypto.subtle && (await api('/health')).google); } catch (e) { ok = false; }
+  ls.set(LS.keepOk, ok ? '1' : '0');
+  return ok;
+}
+
+async function startAuth(silent) {
   if (!clientId()) return;
   const st = Math.random().toString(36).slice(2) + Date.now().toString(36);
-  ls.set(LS.oauthState, st);
   const p = new URLSearchParams({
-    client_id: clientId(), redirect_uri: redirectUri(), response_type: 'token',
-    scope: SCOPE, state: st, include_granted_scopes: 'true'
+    client_id: clientId(), redirect_uri: redirectUri(), scope: SCOPE, state: st, include_granted_scopes: 'true'
   });
-  if (silent) { p.set('prompt', 'none'); ls.set(LS.silentTry, String(Date.now())); }
+  if (!silent && await keepAvailable()) {
+    const verifier = randomString(64);
+    ls.set(LS.pkce, verifier);
+    p.set('response_type', 'code');
+    p.set('access_type', 'offline');
+    p.set('prompt', 'consent');           // Google only hands out a lasting sign-in when it asks
+    p.set('code_challenge', await sha256Url(verifier));
+    p.set('code_challenge_method', 'S256');
+  } else {
+    p.set('response_type', 'token');
+    if (silent) { p.set('prompt', 'none'); ls.set(LS.silentTry, String(Date.now())); }
+  }
+  ls.set(LS.oauthState, st);
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p.toString());
+}
+
+// The stay-connected sign-in comes back as "?code=...". The lookup service trades the code for
+// the first hour and the sealed copy this device keeps.
+async function consumeCode() {
+  const q = new URLSearchParams(location.search);
+  if (!q.get('state') || !(q.get('code') || q.get('error'))) return;
+  history.replaceState(null, '', location.pathname);
+  if (q.get('state') !== ls.get(LS.oauthState)) return;
+  ls.del(LS.oauthState);
+  const verifier = ls.get(LS.pkce) || '';
+  ls.del(LS.pkce);
+  if (!q.get('code')) {
+    const err = q.get('error') || '';
+    if (!/required|login|denied/.test(err)) authError = err;
+    return;
+  }
+  try {
+    const r = await keepCall('/google/exchange', { code: q.get('code'), verifier, redirectUri: redirectUri() });
+    storeToken(r.access_token, r.expires_in);
+    ls.set(LS.connected, '1');
+    if (r.keep) ls.set(LS.keep, r.keep);
+    else authError = 'no lasting sign-in was granted, so this device will need to reconnect each hour';
+  } catch (e) {
+    authError = 'the sign-in could not be finished (' + e.message + ')';
+  }
+}
+
+// A usable access token: the current one, or a fresh hour from the lookup service.
+let renewing = null;
+function freshToken() {
+  const tk = token();
+  if (tk) return Promise.resolve(tk);
+  const keep = ls.get(LS.keep);
+  if (!keep || !navigator.onLine) return Promise.resolve(null);
+  if (!renewing) {
+    renewing = keepCall('/google/refresh', { keep })
+      .then((r) => { storeToken(r.access_token, r.expires_in); return r.access_token; })
+      .catch((e) => {
+        // "revoked": access was removed in the Google account. "invalid": the service can no longer open the copy.
+        if (e.code === 'revoked' || e.code === 'invalid') ls.del(LS.keep);
+        return null;
+      })
+      .finally(() => { renewing = null; });
+  }
+  return renewing;
 }
 
 // The address can carry two things after "#": Google's sign-in result, or a one-time
@@ -330,9 +423,7 @@ function consumeHash() {
   if (p.get('state') !== ls.get(LS.oauthState)) return;
   ls.del(LS.oauthState);
   if (p.get('access_token')) {
-    const secs = Number(p.get('expires_in')) || 3600;
-    ls.set(LS.token, p.get('access_token'));
-    ls.set(LS.tokenExp, String(Date.now() + (secs - 90) * 1000));
+    storeToken(p.get('access_token'), p.get('expires_in'));
     ls.set(LS.connected, '1');
   } else {
     const err = p.get('error') || '';
@@ -341,8 +432,10 @@ function consumeHash() {
 }
 
 function disconnect() {
+  const keep = ls.get(LS.keep);
+  if (keep) keepCall('/google/revoke', { keep }).catch(() => {});   // also end the lasting sign-in at Google
   clearToken();
-  for (const k of [LS.connected, LS.folderId, LS.fileId, LS.lastSync, LS.silentTry]) ls.del(k);
+  for (const k of [LS.connected, LS.folderId, LS.fileId, LS.lastSync, LS.silentTry, LS.keep, LS.pkce]) ls.del(k);
   setSync('auth');
 }
 
@@ -350,7 +443,7 @@ function disconnect() {
 class AuthError extends Error {}
 
 async function gfetch(url, opts = {}) {
-  const tk = token();
+  const tk = await freshToken();
   if (!tk) throw new AuthError('Not signed in');
   const res = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + tk } });
   if (res.status === 401) { clearToken(); throw new AuthError('Sign-in expired'); }
@@ -394,7 +487,7 @@ async function sync(retried) {
   if (!clientId()) return setSync('off');
   if (!ls.get(LS.connected)) return setSync('auth');
   if (!navigator.onLine) return setSync('offline');
-  if (!token()) return setSync('expired');
+  if (!token() && !ls.get(LS.keep)) return setSync('expired');
   if (syncing) { syncQueued = true; return; }
   syncing = true;
   setSync('syncing');
@@ -419,7 +512,12 @@ async function sync(retried) {
     ls.set(LS.lastSync, String(Date.now()));
     setSync('ok');
   } catch (e) {
-    if (e instanceof AuthError) setSync('expired');
+    if (e instanceof AuthError) {
+      // With a lasting sign-in, a refused token is replaced once; a renewal that could not be
+      // reached is only a failed sync. Without one, the person has to reconnect.
+      if (ls.get(LS.keep) && e.message === 'Sign-in expired' && !retried) retry = true;
+      else setSync(ls.get(LS.keep) ? 'error' : 'expired');
+    }
     else if (e.status === 404 && !retried) { ls.del(LS.fileId); ls.del(LS.folderId); retry = true; }
     else { console.error(e); setSync(navigator.onLine ? 'error' : 'offline'); }
   } finally {
@@ -663,7 +761,12 @@ function syncBoxHtml() {
     error: 'Google Drive sync did not work this time. It will try again on the next change.'
   }[ui.sync] || '';
   const connected = !!ls.get(LS.connected);
+  const kept = !!ls.get(LS.keep);
+  const canKeep = connected && !kept && ui.sync !== 'expired' && ls.get(LS.keepOk) === '1';
   return `<p class="hint">${esc(msg)}${authError ? ' Google said: ' + esc(authError) : ''}</p>
+    ${kept ? '<p class="hint">This device stays connected until you disconnect it.</p>' : ''}
+    ${canKeep ? `<p class="hint">This device still signs in again every hour. Reconnect once and it will stay connected.</p>
+    <div class="btn-row"><button type="button" class="btn primary" data-act="connect">Stay connected</button></div>` : ''}
     <div class="btn-row">
       ${!connected || ui.sync === 'expired' ? `<button type="button" class="btn primary" data-act="connect">${connected ? 'Reconnect Drive' : 'Connect Drive'}</button>` : `<button type="button" class="btn" data-act="syncNow">Sync now</button>`}
       ${connected ? '<button type="button" class="btn quiet" data-act="disconnect">Disconnect</button>' : ''}
@@ -1108,6 +1211,7 @@ document.addEventListener('visibilitychange', () => {
 (async function boot() {
   const hashed = consumeHash();
   await loadLocal();
+  await consumeCode();
   if (hashed === 'key') { setSettings({ lookupKey: ls.get(LS.key) }); ui.tab = 'settings'; }
   ui.lastSeen = today();
   applyTheme();
@@ -1116,7 +1220,9 @@ document.addEventListener('visibilitychange', () => {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   // Renew a lapsed Google sign-in quietly, but only at launch so it never interrupts logging.
   const lastTry = Number(ls.get(LS.silentTry)) || 0;
-  if (clientId() && ls.get(LS.connected) && !token() && navigator.onLine && Date.now() - lastTry > 10 * 60 * 1000) { startAuth(true); return; }
+  if (clientId() && ls.get(LS.connected) && !ls.get(LS.keep) && !token() && navigator.onLine && Date.now() - lastTry > 10 * 60 * 1000) { startAuth(true); return; }
   await sync();     // first, so whole-grain numbers another device already fetched are not fetched again
+  // A device connected the hourly way: find out whether it could stay connected, for the note in Settings.
+  if (ls.get(LS.connected) && !ls.get(LS.keep) && navigator.onLine) keepAvailable().then(() => setSync(ui.sync));
   fillGrains();
 })();

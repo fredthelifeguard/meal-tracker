@@ -9,10 +9,22 @@
 //   ANTHROPIC_API_KEY  Claude API key
 //   USDA_API_KEY       USDA FoodData Central key
 //   APP_KEY            passphrase the app must send in the X-App-Key header
+//   GOOGLE_CLIENT_SECRET  optional. The client secret of the Google OAuth client the app signs in
+//                      with. When it is set, devices stay connected to Google Drive instead of
+//                      signing in again every hour.
+//
+// Staying connected to Drive: Google gives a lasting sign-in (a refresh token) only to a server
+// that knows the client secret. This Worker gets it, seals it with a key made from that secret,
+// and hands the sealed copy back to the device. Nothing is stored here. The device sends the
+// sealed copy back whenever it needs a fresh hour of access.
 
 const ALLOWED_ORIGINS = ['https://fredthelifeguard.github.io', 'http://localhost:8041'];
 const MODEL = 'claude-opus-5-5';
 const UA = 'MealTrackerLookup/1.0';
+// Must match googleClientId in the app's config.js. Not a secret.
+const GOOGLE_CLIENT_ID = '272531305095-l64v43aagds6opm663ccss08fdkibbns.apps.googleusercontent.com';
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 
 export default {
   async fetch(request, env) {
@@ -36,7 +48,11 @@ export default {
     const path = new URL(request.url).pathname.replace(/\/+$/, '');
     try {
       if (request.method === 'GET' && path === '/health') {
-        return json({ ok: true, claude: !!env.ANTHROPIC_API_KEY, usda: !!env.USDA_API_KEY });
+        return json({ ok: true, claude: !!env.ANTHROPIC_API_KEY, usda: !!env.USDA_API_KEY, google: !!env.GOOGLE_CLIENT_SECRET });
+      }
+      if (request.method === 'POST' && path.startsWith('/google/')) {
+        const [obj, status] = await googleRoute(env, path, await request.json());
+        return json(obj, status);
       }
       if (request.method === 'POST' && path === '/parse') {
         const body = await request.json();
@@ -71,6 +87,76 @@ function safeEqual(a, b) {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+
+// ------------------------------------------------------- Google sign-in
+const b64u = {
+  enc(bytes) { return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
+  dec(text) { return Uint8Array.from(atob(String(text).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)); }
+};
+async function sealKey(env) {
+  const raw = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('meal-tracker keep v1|' + env.GOOGLE_CLIENT_SECRET));
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function seal(env, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await sealKey(env), new TextEncoder().encode(text)));
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv); out.set(ct, iv.length);
+  return b64u.enc(out);
+}
+async function unseal(env, sealed) {
+  try {
+    const raw = b64u.dec(sealed);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, await sealKey(env), raw.slice(12));
+    return new TextDecoder().decode(pt);
+  } catch (e) { return ''; }
+}
+async function googleToken(env, params) {
+  const res = await fetch(GOOGLE_TOKEN_URL, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, ...params }).toString()
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok && !!data.access_token, data };
+}
+
+// Returns [body, status]. Error names the app understands: "revoked" and "invalid" mean the
+// device must connect again; anything else is worth another try later.
+async function googleRoute(env, path, body) {
+  if (!env.GOOGLE_CLIENT_SECRET) return [{ error: 'not configured' }, 501];
+  const str = (v, n) => String(v == null ? '' : v).slice(0, n);
+
+  if (path === '/google/exchange') {
+    const redirectUri = str(body.redirectUri, 300);
+    if (!ALLOWED_ORIGINS.some((o) => redirectUri.startsWith(o + '/'))) return [{ error: 'bad redirect' }, 400];
+    const { ok, data } = await googleToken(env, {
+      grant_type: 'authorization_code', code: str(body.code, 2000), code_verifier: str(body.verifier, 200), redirect_uri: redirectUri
+    });
+    if (!ok) return [{ error: 'google', detail: str(data.error, 80) }, 400];
+    return [{
+      access_token: data.access_token, expires_in: data.expires_in,
+      keep: data.refresh_token ? await seal(env, data.refresh_token) : null
+    }, 200];
+  }
+
+  const refreshToken = await unseal(env, str(body.keep, 4000));
+  if (!refreshToken) return [{ error: 'invalid' }, 400];
+
+  if (path === '/google/refresh') {
+    const { ok, data } = await googleToken(env, { grant_type: 'refresh_token', refresh_token: refreshToken });
+    if (ok) return [{ access_token: data.access_token, expires_in: data.expires_in }, 200];
+    if (data.error === 'invalid_grant') return [{ error: 'revoked' }, 409];
+    return [{ error: 'google', detail: str(data.error, 80) }, 502];
+  }
+  if (path === '/google/revoke') {
+    await fetch(GOOGLE_REVOKE_URL, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: refreshToken }).toString()
+    });
+    return [{ ok: true }, 200];
+  }
+  return [{ error: 'not found' }, 404];
 }
 
 function cleanItem(i) {

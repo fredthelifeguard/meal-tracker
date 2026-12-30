@@ -64,6 +64,7 @@ It needs three secrets under **Settings > Variables and Secrets** (type **Secret
 | `ANTHROPIC_API_KEY` | Your Claude API key |
 | `USDA_API_KEY` | Your free key from <https://fdc.nal.usda.gov/api-key-signup> |
 | `APP_KEY` | A passphrase you make up. The app must send it with every lookup. |
+| `GOOGLE_CLIENT_SECRET` | Optional. Keeps devices connected to Google Drive; see "Staying connected" below. |
 
 Then open the app, go to **Settings > Food lookup**, enter the same passphrase and tap **Check connection**.
 The passphrase syncs to your other devices through Google Drive.
@@ -91,6 +92,25 @@ https://YOUR-USERNAME.github.io/meal-tracker/
 
 Then tap **Settings > Connect Drive** in the app, once on each device. Changes save on the device straight
 away and reach Drive a few seconds later. If two devices change things, the newest edit to each entry wins.
+
+#### Staying connected
+
+On its own, a browser gets one hour of Google access at a time, and the app has to sign in again when it
+runs out. Some browsers will not do that quietly, so the app shows "Reconnect Drive". To stay connected:
+
+1. In Google Cloud Console under **Google Auth Platform > Clients**, open the client and add a **client
+   secret**. Copy it.
+2. Under **Google Auth Platform > Audience**, set the publishing status to **In production**. While it is
+   "Testing", Google ends every lasting sign-in after 7 days.
+3. In the Cloudflare Worker, add the secret `GOOGLE_CLIENT_SECRET` with that value and deploy the current
+   `worker/worker.js`. `GOOGLE_CLIENT_ID` near the top of that file must match `googleClientId` in `config.js`.
+4. On each device, open **Settings > Backup and sync** and tap **Stay connected** (or **Connect Drive**).
+   Google asks once more, and after that the device stays connected until you tap **Disconnect** or remove
+   the app's access in your Google account.
+
+The lasting sign-in is kept on the device, sealed so that only the Worker can open it. The Worker stores
+nothing; it opens the sealed copy only to ask Google for the next hour of access, which is limited to the
+files this app created. If the client secret is ever replaced, each device connects once more.
 
 ### 4. Install on the iPhone
 
